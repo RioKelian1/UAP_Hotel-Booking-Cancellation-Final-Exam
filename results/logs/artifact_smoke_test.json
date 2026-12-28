@@ -1,0 +1,13 @@
+{
+  "status": "PASSED",
+  "tested_samples": 10,
+  "transformed_feature_count": 245,
+  "fnn_max_prediction_difference": 0.0,
+  "tabnet_max_prediction_difference": 0.0,
+  "models_loaded": [
+    "FNN",
+    "TabNet"
+  ],
+  "preprocessor_loaded": true,
+  "metadata_loaded": true
+}
