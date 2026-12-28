@@ -1,19 +1,13 @@
-
 from pathlib import Path
 import json
+import sys
+import importlib.util
 import warnings
 
 import streamlit as st
-import numpy as np
-import pandas as pd
-import joblib
-import tensorflow as tf
-
-from pytorch_tabnet.tab_model import TabNetClassifier
-
 
 # ============================================================
-# 1. KONFIGURASI APLIKASI
+# 1. PAGE CONFIGURATION
 # ============================================================
 
 st.set_page_config(
@@ -23,154 +17,210 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
+# ============================================================
+# 2. DEPENDENCY IMPORTS AND DIAGNOSTICS
+# ============================================================
+
+# Diagnostik khusus joblib.
+# Jika import gagal, aplikasi menampilkan penyebab aslinya.
+try:
+    import joblib
+except Exception as error:
+    st.error("Gagal mengimpor library joblib.")
+    st.write("Python version:", sys.version)
+    st.write("Python executable:", sys.executable)
+
+    try:
+        st.write(
+            "Joblib module location:",
+            importlib.util.find_spec("joblib")
+        )
+    except Exception as diagnostic_error:
+        st.write("Diagnostic error:", str(diagnostic_error))
+
+    st.exception(error)
+    st.stop()
+
+# Import dependency utama lainnya.
+try:
+    import numpy as np
+    import pandas as pd
+    import tensorflow as tf
+
+    from pytorch_tabnet.tab_model import TabNetClassifier
+
+except Exception as error:
+    st.error("Gagal mengimpor salah satu dependency aplikasi.")
+    st.write("Python version:", sys.version)
+    st.write("Python executable:", sys.executable)
+    st.exception(error)
+    st.stop()
+
+
+# ============================================================
+# 3. PATH CONFIGURATION
+# ============================================================
+
 ROOT = Path(__file__).resolve().parent
 
 ARTIFACTS = ROOT / "artifacts"
 RESULTS = ROOT / "results"
 
-METADATA_PATH = ARTIFACTS / "metadata" / "feature_metadata.json"
-INTEGRATION_PATH = ARTIFACTS / "metadata" / "streamlit_integration.json"
+METADATA_PATH = (
+    ARTIFACTS / "metadata" / "feature_metadata.json"
+)
 
-FNN_PATH = ARTIFACTS / "models" / "fnn_model.keras"
-TABNET_PATH = ARTIFACTS / "models" / "tabnet_model.zip"
-PREPROCESSOR_PATH = ARTIFACTS / "preprocessors" / "preprocessor.joblib"
+INTEGRATION_PATH = (
+    ARTIFACTS / "metadata" / "streamlit_integration.json"
+)
+
+FNN_PATH = (
+    ARTIFACTS / "models" / "fnn_model.keras"
+)
+
+TABNET_PATH = (
+    ARTIFACTS / "models" / "tabnet_model.zip"
+)
+
+PREPROCESSOR_PATH = (
+    ARTIFACTS / "preprocessors" / "preprocessor.joblib"
+)
 
 SHAP_DIR = ARTIFACTS / "shap"
 
-METRICS_PATH = RESULTS / "metrics" / "model_comparison_test.csv"
+METRICS_PATH = (
+    RESULTS / "metrics" / "model_comparison_test.csv"
+)
+
 FIGURE_DIR = RESULTS / "figures"
 
 
 # ============================================================
-# 2. CUSTOM CSS - DARK RED THEME
+# 4. CUSTOM CSS - DARK RED THEME
 # ============================================================
 
-st.markdown("""
-<style>
+st.markdown(
+    """
+    <style>
 
-/* Main background */
-.stApp {
-    background-color: #FAF8F8;
-}
+    .stApp {
+        background-color: #FAF8F8;
+    }
 
-/* Main header */
-.main-header {
-    background: linear-gradient(
-        110deg,
-        #45111A 0%,
-        #681B26 60%,
-        #87313D 100%
-    );
-    padding: 28px 32px;
-    border-radius: 14px;
-    margin-bottom: 25px;
-    color: white;
-}
+    .main-header {
+        background: linear-gradient(
+            110deg,
+            #45111A 0%,
+            #681B26 60%,
+            #87313D 100%
+        );
+        padding: 28px 32px;
+        border-radius: 14px;
+        margin-bottom: 25px;
+        color: white;
+    }
 
-.main-header h1 {
-    color: white;
-    font-size: 29px;
-    font-weight: 750;
-    margin-bottom: 5px;
-}
+    .main-header h1 {
+        color: white;
+        font-size: 29px;
+        font-weight: 750;
+        margin-bottom: 5px;
+    }
 
-.main-header p {
-    color: #F3DDE0;
-    font-size: 14px;
-    margin-bottom: 0;
-}
+    .main-header p {
+        color: #F3DDE0;
+        font-size: 14px;
+        margin-bottom: 0;
+    }
 
-/* Sidebar */
-section[data-testid="stSidebar"] {
-    background: linear-gradient(
-        180deg,
-        #681B26 0%,
-        #45111A 100%
-    );
-}
+    section[data-testid="stSidebar"] {
+        background: linear-gradient(
+            180deg,
+            #681B26 0%,
+            #45111A 100%
+        );
+    }
 
-section[data-testid="stSidebar"] * {
-    color: white;
-}
+    section[data-testid="stSidebar"] * {
+        color: white;
+    }
 
-/* Sidebar selectbox */
-section[data-testid="stSidebar"] div[data-baseweb="select"] * {
-    color: #222222;
-}
+    section[data-testid="stSidebar"]
+    div[data-baseweb="select"] * {
+        color: #222222;
+    }
 
-/* Sidebar divider */
-section[data-testid="stSidebar"] hr {
-    border-color: rgba(255,255,255,0.25);
-}
+    section[data-testid="stSidebar"] hr {
+        border-color: rgba(255,255,255,0.25);
+    }
 
-/* Metric cards */
-div[data-testid="stMetric"] {
-    background-color: white;
-    border: 1px solid #EADDE0;
-    padding: 16px;
-    border-radius: 12px;
-}
+    div[data-testid="stMetric"] {
+        background-color: white;
+        border: 1px solid #EADDE0;
+        padding: 16px;
+        border-radius: 12px;
+    }
 
-/* Primary buttons */
-div.stButton > button[kind="primary"],
-div.stFormSubmitButton > button[kind="primary"] {
-    background-color: #681B26;
-    border-color: #681B26;
-    color: white;
-}
+    div.stButton > button[kind="primary"],
+    div.stFormSubmitButton > button[kind="primary"] {
+        background-color: #681B26;
+        border-color: #681B26;
+        color: white;
+    }
 
-div.stButton > button[kind="primary"]:hover,
-div.stFormSubmitButton > button[kind="primary"]:hover {
-    background-color: #45111A;
-    border-color: #45111A;
-    color: white;
-}
+    div.stButton > button[kind="primary"]:hover,
+    div.stFormSubmitButton > button[kind="primary"]:hover {
+        background-color: #45111A;
+        border-color: #45111A;
+        color: white;
+    }
 
-/* Headings */
-h1, h2, h3 {
-    color: #541722;
-}
+    h1, h2, h3 {
+        color: #541722;
+    }
 
-/* Alerts */
-div[data-testid="stAlert"] {
-    border-radius: 10px;
-}
+    div[data-testid="stAlert"] {
+        border-radius: 10px;
+    }
 
-/* Dataframe */
-div[data-testid="stDataFrame"] {
-    border-radius: 10px;
-}
+    div[data-testid="stDataFrame"] {
+        border-radius: 10px;
+    }
 
-/* Footer */
-.footer {
-    text-align: center;
-    color: #777777;
-    font-size: 12px;
-    padding: 20px 0;
-}
+    .footer {
+        text-align: center;
+        color: #777777;
+        font-size: 12px;
+        padding: 20px 0;
+    }
 
-</style>
-""", unsafe_allow_html=True)
+    </style>
+    """,
+    unsafe_allow_html=True
+)
 
 
 # ============================================================
-# 3. HEADER
+# 5. HEADER
 # ============================================================
 
-st.markdown("""
-<div class="main-header">
-    <h1>🏨 HOTEL CANCELLATION ANALYTICS</h1>
-    <p>
-        Hotel Booking Cancellation Prediction
-        using Feedforward Neural Network and TabNet
-        with Explainable AI
-    </p>
-</div>
-""", unsafe_allow_html=True)
+st.markdown(
+    """
+    <div class="main-header">
+        <h1>🏨 HOTEL CANCELLATION ANALYTICS</h1>
+        <p>
+            Hotel Booking Cancellation Prediction
+            using Feedforward Neural Network and TabNet
+            with Explainable AI
+        </p>
+    </div>
+    """,
+    unsafe_allow_html=True
+)
 
 
 # ============================================================
-# 4. LOAD METADATA
+# 6. LOAD AND VALIDATE METADATA
 # ============================================================
 
 @st.cache_data
@@ -181,7 +231,11 @@ def load_metadata():
             f"Metadata tidak ditemukan: {METADATA_PATH}"
         )
 
-    with open(METADATA_PATH, "r", encoding="utf-8") as file:
+    with open(
+        METADATA_PATH,
+        "r",
+        encoding="utf-8"
+    ) as file:
         metadata = json.load(file)
 
     required_keys = [
@@ -204,7 +258,8 @@ def load_metadata():
 
     if not isinstance(raw_columns, list) or not raw_columns:
         raise ValueError(
-            "raw_feature_columns harus berupa list dan tidak boleh kosong."
+            "raw_feature_columns harus berupa list "
+            "dan tidak boleh kosong."
         )
 
     if len(raw_columns) != len(set(raw_columns)):
@@ -213,24 +268,44 @@ def load_metadata():
         )
 
     if not isinstance(numeric_columns, list):
-        raise ValueError("numeric_columns harus berupa list.")
+        raise ValueError(
+            "numeric_columns harus berupa list."
+        )
 
     if not isinstance(categorical_columns, list):
-        raise ValueError("categorical_columns harus berupa list.")
+        raise ValueError(
+            "categorical_columns harus berupa list."
+        )
 
     if set(numeric_columns) & set(categorical_columns):
         raise ValueError(
-            "Terdapat fitur yang masuk ke numeric_columns "
-            "dan categorical_columns sekaligus."
+            "Ada fitur yang terdaftar sebagai numerik "
+            "dan kategorikal sekaligus."
         )
 
-    defined_columns = set(numeric_columns) | set(categorical_columns)
-    undefined_columns = set(raw_columns) - defined_columns
+    defined_columns = (
+        set(numeric_columns) | set(categorical_columns)
+    )
+
+    undefined_columns = (
+        set(raw_columns) - defined_columns
+    )
 
     if undefined_columns:
         raise ValueError(
-            "Tipe fitur belum didefinisikan dalam metadata: "
+            "Tipe fitur belum didefinisikan: "
             f"{sorted(undefined_columns)}"
+        )
+
+    extra_defined_columns = (
+        defined_columns - set(raw_columns)
+    )
+
+    if extra_defined_columns:
+        raise ValueError(
+            "Metadata memiliki fitur yang tidak terdapat "
+            "dalam raw_feature_columns: "
+            f"{sorted(extra_defined_columns)}"
         )
 
     threshold = float(metadata["threshold"])
@@ -240,16 +315,25 @@ def load_metadata():
             "Threshold harus berada pada rentang 0 sampai 1."
         )
 
-    metadata["threshold"] = threshold
-    metadata["transformed_feature_count"] = int(
+    transformed_feature_count = int(
         metadata["transformed_feature_count"]
+    )
+
+    if transformed_feature_count <= 0:
+        raise ValueError(
+            "transformed_feature_count harus lebih besar dari nol."
+        )
+
+    metadata["threshold"] = threshold
+    metadata["transformed_feature_count"] = (
+        transformed_feature_count
     )
 
     return metadata
 
 
 # ============================================================
-# 5. LOAD MODEL DAN PREPROCESSOR
+# 7. LOAD MODEL AND PREPROCESSOR
 # ============================================================
 
 @st.cache_resource
@@ -261,78 +345,92 @@ def load_models():
         PREPROCESSOR_PATH
     ]
 
-    missing = [
+    missing_files = [
         str(path.relative_to(ROOT))
         for path in required_files
         if not path.exists()
     ]
 
-    if missing:
+    if missing_files:
         raise FileNotFoundError(
             "File artefak belum lengkap:\n"
-            + "\n".join(missing)
+            + "\n".join(missing_files)
         )
 
-    # Load fitted preprocessor
-    preprocessor = joblib.load(PREPROCESSOR_PATH)
+    # Load fitted preprocessor.
+    preprocessor = joblib.load(
+        PREPROCESSOR_PATH
+    )
 
-    # Load FNN model
+    # Load trained FNN model.
     fnn_model = tf.keras.models.load_model(
         FNN_PATH,
         compile=False
     )
 
-    # Load TabNet model
+    # Load trained TabNet model.
     tabnet_model = TabNetClassifier()
 
     tabnet_model.load_model(
         str(TABNET_PATH)
     )
 
-    return preprocessor, fnn_model, tabnet_model
+    return (
+        preprocessor,
+        fnn_model,
+        tabnet_model
+    )
 
 
 # ============================================================
-# 6. LOAD REFERENCE DATA
+# 8. LOAD REFERENCE DATA
 # ============================================================
 
 @st.cache_data
 def load_reference_data():
 
-    files = [
+    reference_files = [
         SHAP_DIR / "shap_background_raw.csv",
         SHAP_DIR / "shap_explain_samples_raw.csv"
     ]
 
     frames = []
 
-    for path in files:
+    for path in reference_files:
 
-        if path.exists():
+        if not path.exists():
+            continue
 
-            try:
-                frame = pd.read_csv(path)
+        try:
+            frame = pd.read_csv(path)
 
-                if not frame.empty:
-                    frames.append(frame)
+            if not frame.empty:
+                frames.append(frame)
 
-            except Exception as error:
-                warnings.warn(
-                    f"Gagal membaca {path.name}: {error}"
-                )
+        except Exception as error:
+            warnings.warn(
+                f"Gagal membaca {path.name}: {error}"
+            )
 
     if not frames:
         return pd.DataFrame()
 
-    return (
-        pd.concat(frames, ignore_index=True)
+    reference_data = pd.concat(
+        frames,
+        ignore_index=True
+    )
+
+    reference_data = (
+        reference_data
         .drop_duplicates()
         .reset_index(drop=True)
     )
 
+    return reference_data
+
 
 # ============================================================
-# 7. LOAD METRICS
+# 9. LOAD MODEL METRICS
 # ============================================================
 
 @st.cache_data
@@ -342,27 +440,34 @@ def load_metrics():
         return None
 
     metrics = pd.read_csv(
-        METRICS_PATH,
-        index_col=0
+        METRICS_PATH
     )
 
     if metrics.empty:
         return None
 
+    # Hapus kolom indeks otomatis jika tersedia.
+    unnamed_columns = [
+        column
+        for column in metrics.columns
+        if str(column).lower().startswith("unnamed:")
+    ]
+
+    if unnamed_columns:
+        metrics = metrics.drop(
+            columns=unnamed_columns
+        )
+
     return metrics
 
 
 # ============================================================
-# 8. PREDICTION FUNCTION
+# 10. PREPROCESSING AND PREDICTION
 # ============================================================
 
-def predict_reservations(
+def prepare_input_data(
     input_data,
-    selected_model,
-    metadata,
-    preprocessor,
-    fnn_model,
-    tabnet_model
+    metadata
 ):
 
     if not isinstance(input_data, pd.DataFrame):
@@ -377,49 +482,80 @@ def predict_reservations(
 
     raw_columns = metadata["raw_feature_columns"]
 
-    # Check missing columns
     missing_columns = [
-        col for col in raw_columns
-        if col not in input_data.columns
+        column
+        for column in raw_columns
+        if column not in input_data.columns
     ]
 
-    # Check unexpected columns
     extra_columns = [
-        col for col in input_data.columns
-        if col not in raw_columns
+        column
+        for column in input_data.columns
+        if column not in raw_columns
     ]
 
     if missing_columns:
         raise ValueError(
-            "Kolom berikut belum tersedia: "
-            f"{missing_columns}"
+            "Kolom input belum lengkap:\n"
+            + ", ".join(missing_columns)
         )
 
     if extra_columns:
         raise ValueError(
-            "Kolom tidak dikenal: "
-            f"{extra_columns}"
+            "Terdapat kolom yang tidak dikenal:\n"
+            + ", ".join(extra_columns)
         )
 
-    # Preserve training feature order
-    raw_data = input_data.loc[:, raw_columns].copy()
+    # Samakan urutan fitur dengan saat training.
+    raw_data = input_data.loc[
+        :,
+        raw_columns
+    ].copy()
 
-    # Check missing values
-    if raw_data.isna().any().any():
-        missing_summary = (
-            raw_data.isna()
-            .sum()
-            .loc[lambda x: x > 0]
-            .to_dict()
-        )
+    # Periksa nilai kosong.
+    missing_summary = (
+        raw_data.isna()
+        .sum()
+        .loc[lambda values: values > 0]
+    )
 
+    if not missing_summary.empty:
         raise ValueError(
-            "Input masih memiliki nilai kosong. "
-            f"Periksa kolom berikut: {missing_summary}"
+            "Input memiliki nilai kosong:\n"
+            f"{missing_summary.to_dict()}"
         )
 
-    # Apply fitted preprocessing pipeline
-    transformed = preprocessor.transform(raw_data)
+    # Pastikan kolom numerik dapat dikonversi.
+    for column in metadata["numeric_columns"]:
+
+        try:
+            raw_data[column] = pd.to_numeric(
+                raw_data[column],
+                errors="raise"
+            )
+
+        except Exception:
+            raise ValueError(
+                f"Kolom numerik '{column}' "
+                "mengandung nilai non-numerik."
+            )
+
+    return raw_data
+
+
+def transform_input(
+    raw_data,
+    metadata,
+    preprocessor
+):
+
+    transformed = preprocessor.transform(
+        raw_data
+    )
+
+    # Menangani output sparse matrix dari OneHotEncoder.
+    if hasattr(transformed, "toarray"):
+        transformed = transformed.toarray()
 
     transformed = np.asarray(
         transformed,
@@ -428,12 +564,13 @@ def predict_reservations(
 
     if transformed.ndim != 2:
         raise ValueError(
-            "Hasil preprocessing harus berupa matriks dua dimensi."
+            "Hasil preprocessing harus berupa matriks "
+            "dua dimensi."
         )
 
-    expected_features = metadata[
-        "transformed_feature_count"
-    ]
+    expected_features = (
+        metadata["transformed_feature_count"]
+    )
 
     if transformed.shape[1] != expected_features:
         raise ValueError(
@@ -447,38 +584,135 @@ def predict_reservations(
             "Hasil preprocessing mengandung nilai tidak valid."
         )
 
-    # FNN prediction
-    if selected_model == "FNN":
+    return transformed
 
-        probabilities = fnn_model.predict(
-            transformed,
-            verbose=0
+
+def get_fnn_probabilities(
+    fnn_model,
+    transformed
+):
+
+    output = fnn_model.predict(
+        transformed,
+        verbose=0
+    )
+
+    output = np.asarray(output)
+
+    # Output sigmoid: (n_samples, 1)
+    if output.ndim == 2 and output.shape[1] == 1:
+        probabilities = output[:, 0]
+
+    # Output softmax: (n_samples, 2)
+    elif output.ndim == 2 and output.shape[1] == 2:
+        probabilities = output[:, 1]
+
+    # Output satu dimensi.
+    elif output.ndim == 1:
+        probabilities = output
+
+    else:
+        raise ValueError(
+            "Bentuk output FNN tidak dikenali. "
+            f"Shape output: {output.shape}"
         )
 
-        probabilities = np.asarray(
-            probabilities
-        ).reshape(-1)
+    return np.asarray(
+        probabilities,
+        dtype=np.float64
+    ).reshape(-1)
 
-    # TabNet prediction
+
+def get_tabnet_probabilities(
+    tabnet_model,
+    transformed
+):
+
+    output = np.asarray(
+        tabnet_model.predict_proba(
+            transformed
+        )
+    )
+
+    if output.ndim != 2:
+        raise ValueError(
+            "Output probabilitas TabNet tidak berbentuk "
+            "matriks dua dimensi."
+        )
+
+    classes = getattr(
+        tabnet_model,
+        "classes_",
+        None
+    )
+
+    if classes is not None:
+        classes = list(classes)
+
+        if 1 not in classes:
+            raise ValueError(
+                "Kelas target 1 tidak ditemukan pada model TabNet."
+            )
+
+        positive_index = classes.index(1)
+
+    else:
+        if output.shape[1] != 2:
+            raise ValueError(
+                "Tidak dapat menentukan indeks kelas positif TabNet."
+            )
+
+        positive_index = 1
+
+    return np.asarray(
+        output[:, positive_index],
+        dtype=np.float64
+    ).reshape(-1)
+
+
+def predict_reservations(
+    input_data,
+    selected_model,
+    metadata,
+    preprocessor,
+    fnn_model,
+    tabnet_model
+):
+
+    raw_data = prepare_input_data(
+        input_data,
+        metadata
+    )
+
+    transformed = transform_input(
+        raw_data,
+        metadata,
+        preprocessor
+    )
+
+    if selected_model == "FNN":
+
+        probabilities = get_fnn_probabilities(
+            fnn_model,
+            transformed
+        )
+
     elif selected_model == "TabNet":
 
-        probabilities = tabnet_model.predict_proba(
+        probabilities = get_tabnet_probabilities(
+            tabnet_model,
             transformed
-        )[:, 1]
-
-        probabilities = np.asarray(
-            probabilities
-        ).reshape(-1)
+        )
 
     else:
         raise ValueError(
             "Model tidak dikenal. Pilih FNN atau TabNet."
         )
 
-    # Validate prediction output
     if len(probabilities) != len(raw_data):
         raise ValueError(
-            "Jumlah hasil prediksi tidak sama dengan jumlah data input."
+            "Jumlah hasil prediksi tidak sama dengan "
+            "jumlah data input."
         )
 
     if not np.isfinite(probabilities).all():
@@ -486,19 +720,20 @@ def predict_reservations(
             "Model menghasilkan probabilitas yang tidak valid."
         )
 
-    if np.any(probabilities < 0) or np.any(probabilities > 1):
+    if (
+        np.any(probabilities < 0)
+        or np.any(probabilities > 1)
+    ):
         raise ValueError(
             "Probabilitas model berada di luar rentang 0 sampai 1."
         )
 
-    # Classification threshold
     threshold = metadata["threshold"]
 
     predictions = (
         probabilities >= threshold
     ).astype(int)
 
-    # Build result
     result = raw_data.copy()
 
     result["model"] = selected_model
@@ -515,7 +750,7 @@ def predict_reservations(
 
 
 # ============================================================
-# 9. VISUALIZATION FUNCTIONS
+# 11. EXPERIMENT FIGURES
 # ============================================================
 
 def display_experiment_figures():
@@ -543,16 +778,17 @@ def display_experiment_figures():
 
     for title, path in figures:
 
-        if path.exists():
+        if not path.exists():
+            continue
 
-            found = True
+        found = True
 
-            st.subheader(title)
+        st.subheader(title)
 
-            st.image(
-                str(path),
-                use_container_width=True
-            )
+        st.image(
+            str(path),
+            use_container_width=True
+        )
 
     if not found:
         st.info(
@@ -562,7 +798,7 @@ def display_experiment_figures():
 
 
 # ============================================================
-# 10. MODEL METRICS
+# 12. MODEL METRICS DISPLAY
 # ============================================================
 
 def display_model_metrics():
@@ -580,44 +816,56 @@ def display_model_metrics():
         "Performance Comparison"
     )
 
-    # Display original table
     st.dataframe(
         metrics,
-        use_container_width=True
+        use_container_width=True,
+        hide_index=True
     )
 
-    # Convert numeric columns safely
     numeric_metrics = metrics.copy()
 
+    # Kolom identitas model tidak perlu dipakai sebagai metrik.
     for column in numeric_metrics.columns:
+
         numeric_metrics[column] = pd.to_numeric(
             numeric_metrics[column],
             errors="coerce"
         )
 
-    numeric_metrics = numeric_metrics.select_dtypes(
-        include="number"
+    numeric_metrics = (
+        numeric_metrics
+        .select_dtypes(include="number")
+        .dropna(axis=1, how="all")
     )
 
+    if numeric_metrics.empty:
+        st.info(
+            "Tidak ditemukan kolom metrik numerik "
+            "untuk divisualisasikan."
+        )
+        return
+
+    # Buang baris yang seluruh metriknya kosong.
     numeric_metrics = numeric_metrics.dropna(
-        axis=1,
+        axis=0,
         how="all"
     )
 
-    if not numeric_metrics.empty:
+    if numeric_metrics.empty:
+        return
 
-        st.subheader(
-            "Visual Comparison of Evaluation Metrics"
-        )
+    st.subheader(
+        "Visual Comparison of Evaluation Metrics"
+    )
 
-        st.bar_chart(
-            numeric_metrics.T,
-            use_container_width=True
-        )
+    st.bar_chart(
+        numeric_metrics,
+        use_container_width=True
+    )
 
 
 # ============================================================
-# 11. SHAP VISUALIZATION
+# 13. SHAP VISUALIZATION
 # ============================================================
 
 def display_shap():
@@ -685,7 +933,7 @@ def display_shap():
                 "shap_feature_names.json harus berisi list."
             )
 
-        # Normalize SHAP dimensions
+        # Normalisasi dimensi SHAP.
         if shap_values.ndim == 3:
 
             if shap_values.shape[-1] == 1:
@@ -694,8 +942,8 @@ def display_shap():
             else:
                 st.warning(
                     "SHAP memiliki beberapa output. "
-                    "Format tersebut perlu diperiksa sebelum "
-                    "ditampilkan sebagai satu kelas."
+                    "Format tersebut perlu diperiksa "
+                    "sebelum ditampilkan."
                 )
                 return
 
@@ -718,7 +966,6 @@ def display_shap():
             )
             return
 
-        # Calculate global feature importance
         importance = np.mean(
             np.abs(shap_values),
             axis=0
@@ -740,17 +987,19 @@ def display_shap():
 
         st.caption(
             "Nilai yang lebih tinggi menunjukkan kontribusi "
-            "absolut rata-rata yang lebih besar terhadap output model."
+            "absolut rata-rata yang lebih besar terhadap output FNN."
         )
 
+        top_features = importance_df.head(20)
+
         st.dataframe(
-            importance_df.head(20),
+            top_features,
             use_container_width=True,
             hide_index=True
         )
 
         chart_df = (
-            importance_df.head(20)
+            top_features
             .set_index("Feature")
         )
 
@@ -767,7 +1016,7 @@ def display_shap():
 
 
 # ============================================================
-# 12. SINGLE PREDICTION INPUT
+# 14. SINGLE PREDICTION FORM
 # ============================================================
 
 def single_prediction_form(
@@ -808,7 +1057,6 @@ def single_prediction_form(
 
             with columns[index % 2]:
 
-                # Numeric features
                 if feature in numeric_columns:
 
                     default_value = 0.0
@@ -832,10 +1080,9 @@ def single_prediction_form(
                         feature,
                         value=default_value,
                         format="%.4f",
-                        key=f"input_{feature}"
+                        key=f"single_{feature}"
                     )
 
-                # Categorical features
                 elif feature in categorical_columns:
 
                     options = []
@@ -853,31 +1100,27 @@ def single_prediction_form(
                             .tolist()
                         )
 
+                    options = sorted(options)
+
                     if options:
 
                         input_values[feature] = st.selectbox(
                             feature,
-                            options=sorted(options),
-                            key=f"input_{feature}"
+                            options=options,
+                            key=f"single_{feature}"
                         )
 
                     else:
 
                         input_values[feature] = st.text_input(
                             feature,
-                            key=f"input_{feature}"
+                            key=f"single_{feature}"
                         )
-
-                else:
-
-                    st.error(
-                        f"Tipe fitur {feature} tidak terdefinisi "
-                        "dalam metadata."
-                    )
 
         selected_model = st.selectbox(
             "Prediction Model",
-            ["FNN", "TabNet"]
+            ["FNN", "TabNet"],
+            key="single_prediction_model"
         )
 
         submitted = st.form_submit_button(
@@ -899,14 +1142,18 @@ def single_prediction_form(
 
 
 # ============================================================
-# 13. LOAD REQUIRED COMPONENTS
+# 15. LOAD APPLICATION COMPONENTS
 # ============================================================
 
 try:
 
     metadata = load_metadata()
 
-    preprocessor, fnn_model, tabnet_model = load_models()
+    (
+        preprocessor,
+        fnn_model,
+        tabnet_model
+    ) = load_models()
 
     reference_data = load_reference_data()
 
@@ -918,35 +1165,34 @@ except Exception as error:
 
     st.exception(error)
 
-    st.markdown("""
-    **Pastikan struktur folder sesuai:**
+    st.markdown(
+        """
+        **Periksa struktur folder repository:**
 
-    ```text
-    artifacts/
-    ├── metadata/
-    │   ├── feature_metadata.json
-    │   └── streamlit_integration.json
-    │
-    ├── models/
-    │   ├── fnn_model.keras
-    │   └── tabnet_model.zip
-    │
-    ├── preprocessors/
-    │   └── preprocessor.joblib
-    │
-    └── shap/
-        ├── fnn_shap_values.npy
-        ├── shap_background_raw.csv
-        ├── shap_explain_samples_raw.csv
-        └── shap_feature_names.json
-    ```
-    """)
+        ```text
+        artifacts/
+        ├── metadata/
+        │   ├── feature_metadata.json
+        │   └── streamlit_integration.json
+        ├── models/
+        │   ├── fnn_model.keras
+        │   └── tabnet_model.zip
+        ├── preprocessors/
+        │   └── preprocessor.joblib
+        └── shap/
+            ├── fnn_shap_values.npy
+            ├── shap_background_raw.csv
+            ├── shap_explain_samples_raw.csv
+            └── shap_feature_names.json
+        ```
+        """
+    )
 
     st.stop()
 
 
 # ============================================================
-# 14. SIDEBAR NAVIGATION
+# 16. SIDEBAR NAVIGATION
 # ============================================================
 
 st.sidebar.markdown(
@@ -997,7 +1243,7 @@ st.sidebar.caption(
 
 
 # ============================================================
-# 15. DASHBOARD
+# 17. DASHBOARD
 # ============================================================
 
 if page == "Dashboard":
@@ -1007,7 +1253,8 @@ if page == "Dashboard":
     )
 
     st.write(
-        "Ringkasan eksperimen klasifikasi pembatalan reservasi hotel."
+        "Ringkasan eksperimen klasifikasi "
+        "pembatalan reservasi hotel."
     )
 
     col1, col2, col3, col4 = st.columns(4)
@@ -1046,7 +1293,7 @@ if page == "Dashboard":
 
 
 # ============================================================
-# 16. SINGLE RESERVATION PREDICTION
+# 18. SINGLE RESERVATION PREDICTION
 # ============================================================
 
 elif page == "Prediksi Reservasi":
@@ -1059,11 +1306,13 @@ elif page == "Prediksi Reservasi":
         "Prediksi kemungkinan pembatalan satu reservasi hotel."
     )
 
-    submitted, input_df, selected_model = (
-        single_prediction_form(
-            metadata,
-            reference_data
-        )
+    (
+        submitted,
+        input_df,
+        selected_model
+    ) = single_prediction_form(
+        metadata,
+        reference_data
     )
 
     if submitted:
@@ -1102,7 +1351,8 @@ elif page == "Prediksi Reservasi":
             else:
 
                 st.success(
-                    "✅ Prediksi: Reservasi diperkirakan tidak dibatalkan."
+                    "✅ Prediksi: Reservasi diperkirakan "
+                    "tidak dibatalkan."
                 )
 
             col1, col2 = st.columns(2)
@@ -1120,9 +1370,12 @@ elif page == "Prediksi Reservasi":
             )
 
             st.progress(
-                min(
-                    max(probability, 0.0),
-                    1.0
+                float(
+                    np.clip(
+                        probability,
+                        0.0,
+                        1.0
+                    )
                 )
             )
 
@@ -1148,7 +1401,7 @@ elif page == "Prediksi Reservasi":
 
 
 # ============================================================
-# 17. BATCH CSV PREDICTION
+# 19. BATCH CSV PREDICTION
 # ============================================================
 
 elif page == "Prediksi Batch CSV":
@@ -1158,20 +1411,27 @@ elif page == "Prediksi Batch CSV":
     )
 
     st.write(
-        "Unggah file CSV untuk memprediksi beberapa reservasi sekaligus."
+        "Unggah file CSV untuk memprediksi "
+        "beberapa reservasi sekaligus."
     )
 
     raw_columns = metadata[
         "raw_feature_columns"
     ]
 
-    template_df = (
-        reference_data
-        .reindex(columns=raw_columns)
-        .head(5)
-        if not reference_data.empty
-        else pd.DataFrame(columns=raw_columns)
-    )
+    if not reference_data.empty:
+
+        template_df = (
+            reference_data
+            .reindex(columns=raw_columns)
+            .head(5)
+        )
+
+    else:
+
+        template_df = pd.DataFrame(
+            columns=raw_columns
+        )
 
     st.download_button(
         "📥 Download CSV Template",
@@ -1271,7 +1531,7 @@ elif page == "Prediksi Batch CSV":
 
 
 # ============================================================
-# 18. MODEL COMPARISON
+# 20. MODEL COMPARISON
 # ============================================================
 
 elif page == "Perbandingan Model":
@@ -1293,7 +1553,7 @@ elif page == "Perbandingan Model":
 
 
 # ============================================================
-# 19. EXPLAINABLE AI
+# 21. EXPLAINABLE AI
 # ============================================================
 
 elif page == "Explainable AI (SHAP)":
@@ -1311,7 +1571,7 @@ elif page == "Explainable AI (SHAP)":
 
 
 # ============================================================
-# 20. ABOUT PROJECT
+# 22. ABOUT PROJECT
 # ============================================================
 
 elif page == "Tentang Proyek":
@@ -1320,46 +1580,48 @@ elif page == "Tentang Proyek":
         "About This Project"
     )
 
-    st.markdown("""
-    ### Analisis Perbandingan Feedforward Neural Network
-    dan TabNet untuk Klasifikasi Pembatalan Reservasi Hotel
-    Menggunakan Explainable AI
+    st.markdown(
+        """
+        ### Analisis Perbandingan Feedforward Neural Network
+        dan TabNet untuk Klasifikasi Pembatalan Reservasi Hotel
+        Menggunakan Explainable AI
 
-    **Dataset**
+        **Dataset**
 
-    Hotel Booking Demand Dataset dari Kaggle.
+        Hotel Booking Demand Dataset dari Kaggle.
 
-    **Target Variable**
+        **Target Variable**
 
-    `is_canceled`
+        `is_canceled`
 
-    - `0`: Not Canceled
-    - `1`: Canceled
+        - `0`: Not Canceled
+        - `1`: Canceled
 
-    **Machine Learning Models**
+        **Machine Learning Models**
 
-    1. Feedforward Neural Network (FNN)
-    2. TabNet
+        1. Feedforward Neural Network (FNN)
+        2. TabNet
 
-    **Preprocessing**
+        **Preprocessing**
 
-    Preprocessing menggunakan pipeline yang telah di-fit
-    pada data training. Aplikasi hanya menggunakan
-    `preprocessor.transform()` dan tidak melakukan
-    fit ulang.
+        Preprocessing menggunakan pipeline yang telah di-fit
+        pada data training. Aplikasi hanya menggunakan
+        `preprocessor.transform()` dan tidak melakukan
+        fit ulang.
 
-    **Explainable AI**
+        **Explainable AI**
 
-    SHAP digunakan untuk menjelaskan model FNN.
-    Artefak SHAP yang tersedia tidak digunakan untuk
-    mengklaim interpretabilitas TabNet.
+        SHAP digunakan untuk menjelaskan model FNN.
+        Artefak SHAP yang tersedia tidak digunakan untuk
+        mengklaim interpretabilitas TabNet.
 
-    **Data Leakage Prevention**
+        **Data Leakage Prevention**
 
-    Fitur `reservation_status` dan
-    `reservation_status_date` dikeluarkan dari
-    fitur prediksi.
-    """)
+        Fitur `reservation_status` dan
+        `reservation_status_date` dikeluarkan dari
+        fitur prediksi.
+        """
+    )
 
     with st.expander(
         "View Feature Metadata"
@@ -1390,22 +1652,26 @@ elif page == "Tentang Proyek":
             except Exception as error:
 
                 st.warning(
-                    f"Gagal membaca integration metadata: {error}"
+                    "Gagal membaca integration metadata: "
+                    f"{error}"
                 )
 
 
 # ============================================================
-# 21. FOOTER
+# 23. FOOTER
 # ============================================================
 
 st.markdown("---")
 
-st.markdown("""
-<div class="footer">
-    Hotel Cancellation Analytics
-    <br>
-    Feedforward Neural Network | TabNet | Explainable AI
-    <br>
-    Final Exam - Machine Learning
-</div>
-""", unsafe_allow_html=True)
+st.markdown(
+    """
+    <div class="footer">
+        Hotel Cancellation Analytics
+        <br>
+        Feedforward Neural Network | TabNet | Explainable AI
+        <br>
+        Final Exam - Machine Learning
+    </div>
+    """,
+    unsafe_allow_html=True
+)
