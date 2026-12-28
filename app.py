@@ -6,7 +6,6 @@ import warnings
 import streamlit as st
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
 import joblib
 import tensorflow as tf
 
@@ -25,6 +24,7 @@ st.set_page_config(
 )
 
 ROOT = Path(__file__).resolve().parent
+
 ARTIFACTS = ROOT / "artifacts"
 RESULTS = ROOT / "results"
 
@@ -38,7 +38,6 @@ PREPROCESSOR_PATH = ARTIFACTS / "preprocessors" / "preprocessor.joblib"
 SHAP_DIR = ARTIFACTS / "shap"
 
 METRICS_PATH = RESULTS / "metrics" / "model_comparison_test.csv"
-
 FIGURE_DIR = RESULTS / "figures"
 
 
@@ -62,7 +61,6 @@ st.markdown("""
         #681B26 60%,
         #87313D 100%
     );
-
     padding: 28px 32px;
     border-radius: 14px;
     margin-bottom: 25px;
@@ -95,7 +93,7 @@ section[data-testid="stSidebar"] * {
     color: white;
 }
 
-/* Sidebar selectbox text */
+/* Sidebar selectbox */
 section[data-testid="stSidebar"] div[data-baseweb="select"] * {
     color: #222222;
 }
@@ -113,14 +111,16 @@ div[data-testid="stMetric"] {
     border-radius: 12px;
 }
 
-/* Buttons */
-div.stButton > button[kind="primary"] {
+/* Primary buttons */
+div.stButton > button[kind="primary"],
+div.stFormSubmitButton > button[kind="primary"] {
     background-color: #681B26;
     border-color: #681B26;
     color: white;
 }
 
-div.stButton > button[kind="primary"]:hover {
+div.stButton > button[kind="primary"]:hover,
+div.stFormSubmitButton > button[kind="primary"]:hover {
     background-color: #45111A;
     border-color: #45111A;
     color: white;
@@ -131,7 +131,7 @@ h1, h2, h3 {
     color: #541722;
 }
 
-/* Info containers */
+/* Alerts */
 div[data-testid="stAlert"] {
     border-radius: 10px;
 }
@@ -159,15 +159,12 @@ div[data-testid="stDataFrame"] {
 
 st.markdown("""
 <div class="main-header">
-
     <h1>🏨 HOTEL CANCELLATION ANALYTICS</h1>
-
     <p>
         Hotel Booking Cancellation Prediction
         using Feedforward Neural Network and TabNet
         with Explainable AI
     </p>
-
 </div>
 """, unsafe_allow_html=True)
 
@@ -201,6 +198,53 @@ def load_metadata():
                 f"Metadata tidak memiliki key wajib: {key}"
             )
 
+    raw_columns = metadata["raw_feature_columns"]
+    numeric_columns = metadata["numeric_columns"]
+    categorical_columns = metadata["categorical_columns"]
+
+    if not isinstance(raw_columns, list) or not raw_columns:
+        raise ValueError(
+            "raw_feature_columns harus berupa list dan tidak boleh kosong."
+        )
+
+    if len(raw_columns) != len(set(raw_columns)):
+        raise ValueError(
+            "Terdapat nama fitur duplikat pada raw_feature_columns."
+        )
+
+    if not isinstance(numeric_columns, list):
+        raise ValueError("numeric_columns harus berupa list.")
+
+    if not isinstance(categorical_columns, list):
+        raise ValueError("categorical_columns harus berupa list.")
+
+    if set(numeric_columns) & set(categorical_columns):
+        raise ValueError(
+            "Terdapat fitur yang masuk ke numeric_columns "
+            "dan categorical_columns sekaligus."
+        )
+
+    defined_columns = set(numeric_columns) | set(categorical_columns)
+    undefined_columns = set(raw_columns) - defined_columns
+
+    if undefined_columns:
+        raise ValueError(
+            "Tipe fitur belum didefinisikan dalam metadata: "
+            f"{sorted(undefined_columns)}"
+        )
+
+    threshold = float(metadata["threshold"])
+
+    if not 0 <= threshold <= 1:
+        raise ValueError(
+            "Threshold harus berada pada rentang 0 sampai 1."
+        )
+
+    metadata["threshold"] = threshold
+    metadata["transformed_feature_count"] = int(
+        metadata["transformed_feature_count"]
+    )
+
     return metadata
 
 
@@ -218,7 +262,7 @@ def load_models():
     ]
 
     missing = [
-        str(path)
+        str(path.relative_to(ROOT))
         for path in required_files
         if not path.exists()
     ]
@@ -229,13 +273,16 @@ def load_models():
             + "\n".join(missing)
         )
 
+    # Load fitted preprocessor
     preprocessor = joblib.load(PREPROCESSOR_PATH)
 
+    # Load FNN model
     fnn_model = tf.keras.models.load_model(
         FNN_PATH,
         compile=False
     )
 
+    # Load TabNet model
     tabnet_model = TabNetClassifier()
 
     tabnet_model.load_model(
@@ -264,7 +311,10 @@ def load_reference_data():
         if path.exists():
 
             try:
-                frames.append(pd.read_csv(path))
+                frame = pd.read_csv(path)
+
+                if not frame.empty:
+                    frames.append(frame)
 
             except Exception as error:
                 warnings.warn(
@@ -274,10 +324,11 @@ def load_reference_data():
     if not frames:
         return pd.DataFrame()
 
-    return pd.concat(
-        frames,
-        ignore_index=True
-    ).drop_duplicates()
+    return (
+        pd.concat(frames, ignore_index=True)
+        .drop_duplicates()
+        .reset_index(drop=True)
+    )
 
 
 # ============================================================
@@ -295,6 +346,9 @@ def load_metrics():
         index_col=0
     )
 
+    if metrics.empty:
+        return None
+
     return metrics
 
 
@@ -311,39 +365,60 @@ def predict_reservations(
     tabnet_model
 ):
 
+    if not isinstance(input_data, pd.DataFrame):
+        raise TypeError(
+            "Input prediksi harus berupa pandas DataFrame."
+        )
+
+    if input_data.empty:
+        raise ValueError(
+            "Data input tidak boleh kosong."
+        )
+
     raw_columns = metadata["raw_feature_columns"]
 
+    # Check missing columns
     missing_columns = [
-        col
-        for col in raw_columns
+        col for col in raw_columns
         if col not in input_data.columns
     ]
 
+    # Check unexpected columns
     extra_columns = [
-        col
-        for col in input_data.columns
+        col for col in input_data.columns
         if col not in raw_columns
     ]
 
     if missing_columns:
-
         raise ValueError(
-            f"Kolom berikut belum tersedia: {missing_columns}"
+            "Kolom berikut belum tersedia: "
+            f"{missing_columns}"
         )
 
     if extra_columns:
-
         raise ValueError(
-            f"Kolom tidak dikenal: {extra_columns}"
+            "Kolom tidak dikenal: "
+            f"{extra_columns}"
         )
 
-    # Pastikan urutan fitur sama dengan training
-    raw_data = input_data.loc[
-        :,
-        raw_columns
-    ].copy()
+    # Preserve training feature order
+    raw_data = input_data.loc[:, raw_columns].copy()
 
-    # Gunakan preprocessor hasil training
+    # Check missing values
+    if raw_data.isna().any().any():
+        missing_summary = (
+            raw_data.isna()
+            .sum()
+            .loc[lambda x: x > 0]
+            .to_dict()
+        )
+
+        raise ValueError(
+            "Input masih memiliki nilai kosong. "
+            f"Periksa kolom berikut: {missing_summary}"
+        )
+
+    # Apply fitted preprocessing pipeline
     transformed = preprocessor.transform(raw_data)
 
     transformed = np.asarray(
@@ -351,55 +426,83 @@ def predict_reservations(
         dtype=np.float32
     )
 
+    if transformed.ndim != 2:
+        raise ValueError(
+            "Hasil preprocessing harus berupa matriks dua dimensi."
+        )
+
     expected_features = metadata[
         "transformed_feature_count"
     ]
 
     if transformed.shape[1] != expected_features:
-
         raise ValueError(
-            "Jumlah fitur hasil preprocessing tidak sesuai "
-            f"metadata. Expected={expected_features}, "
+            "Jumlah fitur hasil preprocessing tidak sesuai metadata. "
+            f"Expected={expected_features}, "
             f"Actual={transformed.shape[1]}"
         )
 
     if not np.isfinite(transformed).all():
-
         raise ValueError(
             "Hasil preprocessing mengandung nilai tidak valid."
         )
 
-    # FNN
+    # FNN prediction
     if selected_model == "FNN":
 
         probabilities = fnn_model.predict(
             transformed,
             verbose=0
+        )
+
+        probabilities = np.asarray(
+            probabilities
         ).reshape(-1)
 
-    # TabNet
+    # TabNet prediction
     elif selected_model == "TabNet":
 
         probabilities = tabnet_model.predict_proba(
             transformed
         )[:, 1]
 
+        probabilities = np.asarray(
+            probabilities
+        ).reshape(-1)
+
     else:
+        raise ValueError(
+            "Model tidak dikenal. Pilih FNN atau TabNet."
+        )
 
-        raise ValueError("Model tidak dikenal.")
+    # Validate prediction output
+    if len(probabilities) != len(raw_data):
+        raise ValueError(
+            "Jumlah hasil prediksi tidak sama dengan jumlah data input."
+        )
 
-    threshold = float(metadata["threshold"])
+    if not np.isfinite(probabilities).all():
+        raise ValueError(
+            "Model menghasilkan probabilitas yang tidak valid."
+        )
+
+    if np.any(probabilities < 0) or np.any(probabilities > 1):
+        raise ValueError(
+            "Probabilitas model berada di luar rentang 0 sampai 1."
+        )
+
+    # Classification threshold
+    threshold = metadata["threshold"]
 
     predictions = (
         probabilities >= threshold
     ).astype(int)
 
+    # Build result
     result = raw_data.copy()
 
     result["model"] = selected_model
-
     result["probability_canceled"] = probabilities
-
     result["prediction"] = predictions
 
     result["prediction_label"] = np.where(
@@ -452,7 +555,6 @@ def display_experiment_figures():
             )
 
     if not found:
-
         st.info(
             "Belum ada visualisasi eksperimen "
             "di folder results/figures."
@@ -468,24 +570,38 @@ def display_model_metrics():
     metrics = load_metrics()
 
     if metrics is None:
-
         st.warning(
-            "File model_comparison_test.csv belum ditemukan."
+            "File model_comparison_test.csv belum ditemukan "
+            "atau tidak memiliki data."
         )
-
         return
 
     st.subheader(
         "Performance Comparison"
     )
 
+    # Display original table
     st.dataframe(
-        metrics.style.format("{:.4f}"),
+        metrics,
         use_container_width=True
     )
 
-    numeric_metrics = metrics.select_dtypes(
+    # Convert numeric columns safely
+    numeric_metrics = metrics.copy()
+
+    for column in numeric_metrics.columns:
+        numeric_metrics[column] = pd.to_numeric(
+            numeric_metrics[column],
+            errors="coerce"
+        )
+
+    numeric_metrics = numeric_metrics.select_dtypes(
         include="number"
+    )
+
+    numeric_metrics = numeric_metrics.dropna(
+        axis=1,
+        how="all"
     )
 
     if not numeric_metrics.empty:
@@ -511,8 +627,8 @@ def display_shap():
     )
 
     st.info(
-        "SHAP pada eksperimen ini digunakan untuk "
-        "menjelaskan Feedforward Neural Network (FNN). "
+        "SHAP pada eksperimen ini digunakan untuk menjelaskan "
+        "Feedforward Neural Network (FNN). "
         "Hasil SHAP tidak merepresentasikan penjelasan TabNet."
     )
 
@@ -521,6 +637,10 @@ def display_shap():
     )
 
     if shap_plot.exists():
+
+        st.subheader(
+            "SHAP Summary Plot"
+        )
 
         st.image(
             str(shap_plot),
@@ -536,19 +656,15 @@ def display_shap():
     )
 
     if not shap_values_path.exists():
-
         st.warning(
             "fnn_shap_values.npy tidak ditemukan."
         )
-
         return
 
     if not feature_names_path.exists():
-
         st.warning(
             "shap_feature_names.json tidak ditemukan."
         )
-
         return
 
     try:
@@ -562,31 +678,47 @@ def display_shap():
             "r",
             encoding="utf-8"
         ) as file:
-
             feature_names = json.load(file)
 
-        # Notebook menghasilkan SHAP untuk output probabilitas FNN
+        if not isinstance(feature_names, list):
+            raise ValueError(
+                "shap_feature_names.json harus berisi list."
+            )
+
+        # Normalize SHAP dimensions
         if shap_values.ndim == 3:
 
-            shap_values = shap_values[..., 0]
+            if shap_values.shape[-1] == 1:
+                shap_values = shap_values[..., 0]
+
+            else:
+                st.warning(
+                    "SHAP memiliki beberapa output. "
+                    "Format tersebut perlu diperiksa sebelum "
+                    "ditampilkan sebagai satu kelas."
+                )
+                return
 
         if shap_values.ndim != 2:
-
             st.warning(
                 "Dimensi SHAP tidak sesuai format dua dimensi."
             )
-
             return
 
         if shap_values.shape[1] != len(feature_names):
-
             st.warning(
                 "Jumlah fitur SHAP tidak cocok dengan "
                 "shap_feature_names.json."
             )
-
             return
 
+        if not np.isfinite(shap_values).all():
+            st.warning(
+                "SHAP values mengandung nilai tidak valid."
+            )
+            return
+
+        # Calculate global feature importance
         importance = np.mean(
             np.abs(shap_values),
             axis=0
@@ -606,14 +738,20 @@ def display_shap():
             "Feature Importance berdasarkan SHAP"
         )
 
+        st.caption(
+            "Nilai yang lebih tinggi menunjukkan kontribusi "
+            "absolut rata-rata yang lebih besar terhadap output model."
+        )
+
         st.dataframe(
             importance_df.head(20),
             use_container_width=True,
             hide_index=True
         )
 
-        chart_df = importance_df.head(20).set_index(
-            "Feature"
+        chart_df = (
+            importance_df.head(20)
+            .set_index("Feature")
         )
 
         st.bar_chart(
@@ -686,7 +824,6 @@ def single_prediction_form(
                         ).dropna()
 
                         if not numeric_series.empty:
-
                             default_value = float(
                                 numeric_series.median()
                             )
@@ -762,7 +899,7 @@ def single_prediction_form(
 
 
 # ============================================================
-# 13. LOAD ALL REQUIRED COMPONENTS
+# 13. LOAD REQUIRED COMPONENTS
 # ============================================================
 
 try:
@@ -803,7 +940,6 @@ except Exception as error:
         ├── shap_explain_samples_raw.csv
         └── shap_feature_names.json
     ```
-
     """)
 
     st.stop()
@@ -1237,17 +1373,25 @@ elif page == "Tentang Proyek":
             "View Streamlit Integration Metadata"
         ):
 
-            with open(
-                INTEGRATION_PATH,
-                "r",
-                encoding="utf-8"
-            ) as file:
+            try:
 
-                integration_metadata = json.load(file)
+                with open(
+                    INTEGRATION_PATH,
+                    "r",
+                    encoding="utf-8"
+                ) as file:
 
-            st.json(
-                integration_metadata
-            )
+                    integration_metadata = json.load(file)
+
+                st.json(
+                    integration_metadata
+                )
+
+            except Exception as error:
+
+                st.warning(
+                    f"Gagal membaca integration metadata: {error}"
+                )
 
 
 # ============================================================
@@ -1258,16 +1402,10 @@ st.markdown("---")
 
 st.markdown("""
 <div class="footer">
-
     Hotel Cancellation Analytics
-
     <br>
-
     Feedforward Neural Network | TabNet | Explainable AI
-
     <br>
-
     Final Exam - Machine Learning
-
 </div>
 """, unsafe_allow_html=True)
