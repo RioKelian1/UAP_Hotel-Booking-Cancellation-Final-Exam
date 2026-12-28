@@ -1,0 +1,9 @@
+{
+  "fnn_model": "artifacts/models/fnn_model.keras",
+  "tabnet_model": "artifacts/models/tabnet_model.zip",
+  "preprocessor": "artifacts/preprocessors/preprocessor.joblib",
+  "metadata": "artifacts/metadata/feature_metadata.json",
+  "input_contract": "CSV/input columns must equal raw_feature_columns and must not include is_canceled.",
+  "transformation": "preprocessor.transform(raw_dataframe), cast to float32.",
+  "shap": "SHAP outputs in artifacts/shap explain FNN only."
+}
